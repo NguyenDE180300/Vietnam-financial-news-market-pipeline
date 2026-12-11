@@ -2,58 +2,60 @@
 
 ## Hybrid Azure Student + local Spark
 
-Pipeline batch mới có thể ghi RSS/full article vào Bronze local hoặc ADLS Gen2,
-sau đó dùng Spark local tạo Silver Parquet. Hướng dẫn triển khai đầy đủ ở
-[HYBRID_AZURE_SETUP.md](HYBRID_AZURE_SETUP.md).
+The batch pipeline can write RSS items and full articles to a local Bronze
+layer or ADLS Gen2, then use local Spark to create Silver Parquet data. See the
+full deployment guide in [HYBRID_AZURE_SETUP.md](HYBRID_AZURE_SETUP.md).
 
-Collector mặc định gate bằng ticker VN30 trước khi crawl, chỉ phát hành bài có
-full content thành công và chạy lại Rule + NER trên toàn văn. Thiết kế queue,
-retry và backfill nằm trong
+By default, the collector checks for a VN30 ticker before crawling, publishes
+only articles whose full content was extracted successfully, and reruns Rule +
+NER on the full text. Queue, retry, and backfill design is documented in
 [TICKER_GATED_INGESTION.md](TICKER_GATED_INGESTION.md).
 
-Thử Bronze local:
+Try a local Bronze run:
 
 ```bash
 python -m news_system.batch_collector --backend local --root data_lake \
   --state-db data_lake/collector_state.db --article-limit 2
 ```
 
-Azure VM dùng `--backend adls` và xác thực bằng managed identity; không đặt
-storage key trong code.
+On an Azure VM, use `--backend adls` and authenticate with a managed identity;
+do not put a storage key in the code.
 
 ## Kafka + Spark Streaming
 
-Khi môn học yêu cầu streaming, Kafka chạy local và Spark ghi micro-batch vào
-ADLS Bronze. Xem [KAFKA_LOCAL_SETUP.md](KAFKA_LOCAL_SETUP.md). Batch collector
-vẫn được giữ làm historical backfill/fallback trên Azure VM nhỏ.
+When streaming is required, Kafka runs locally and Spark writes micro-batches
+to ADLS Bronze. See [KAFKA_LOCAL_SETUP.md](KAFKA_LOCAL_SETUP.md). The batch
+collector remains available for historical backfills and as a fallback on
+small Azure VMs.
 
-Phase 1 + phần adapter Market Data tối thiểu:
+Phase 1 and the minimal Market Data adapter include:
 
-- RSS collector không cần `feedparser` (dùng XML parser chuẩn của Python).
-- Cleaner HTML/entity.
-- Ticker alias + prefix extraction.
-- Rule-based category.
-- SQLite news và market bars.
-- Yahoo Finance adapter tùy chọn.
-- Point-in-time event/market join với lợi suất T+1/T+3/T+5 phiên.
-- Test ticker và deduplication.
+- An RSS collector that does not require `feedparser` (it uses Python's standard XML parser).
+- HTML and entity cleaning.
+- Ticker alias and prefix extraction.
+- Rule-based categorization.
+- SQLite storage for news and market bars.
+- An optional Yahoo Finance adapter.
+- Point-in-time event/market joins with T+1/T+3/T+5 session returns.
+- Ticker and deduplication tests.
 
-Chạy test:
+Run the tests:
 
 ```bash
 python -m unittest discover -s news_system/tests -v
 ```
 
-Giao diện web thử nghiệm (cài trong environment Conda đang dùng):
+Experimental web UI (install in the active Conda environment):
 
 ```bash
 pip install -r news_system/requirements-ui.txt
 streamlit run news_system/streamlit_app.py
 ```
 
-UI cho phép thu RSS/crawl toàn văn có giới hạn, lọc theo nguồn/ticker và xem nội dung, ảnh đã lưu trong SQLite.
+The UI can collect RSS and crawl a limited number of full articles, filter by
+source or ticker, and display content and images saved in SQLite.
 
-Resolve Google News URL và crawl historical full article theo batch:
+Resolve Google News URLs and crawl historical full articles in batches:
 
 ```bash
 python -m news_system.crawl_full_articles \
@@ -64,23 +66,25 @@ python -m news_system.crawl_full_articles \
   --ner-model models/ticker_ner_crf.joblib
 ```
 
-Script chỉ chọn bài đã có ticker VN30; lưu `resolved_url`, `extraction_status`,
-`content_length`, lỗi và số lần thử. Sau khi lấy toàn văn, ticker được chạy lại
-bằng Rule + NER.
+The script selects only articles already associated with a VN30 ticker. It
+stores `resolved_url`, `extraction_status`, `content_length`, errors, and the
+number of attempts. After full text is retrieved, ticker extraction runs again
+using Rule + NER.
 
-Thu thập news:
+Collect news:
 
 ```bash
 python -m news_system.pipeline --news --db news_system.db
 ```
 
-Poll RSS liên tục mỗi 15 phút (có thể đổi interval; dừng bằng Ctrl+C):
+Poll RSS continuously every 15 minutes (change the interval as needed; stop
+with Ctrl+C):
 
 ```bash
 python -m news_system.pipeline --watch --interval-minutes 15 --db news_system.db
 ```
 
-Xem, tìm và export dữ liệu news:
+View, search, and export news data:
 
 ```bash
 python -m news_system.pipeline --show --limit 20
@@ -89,31 +93,32 @@ python -m news_system.pipeline --stats
 python -m news_system.pipeline --export news.csv
 ```
 
-Thu thập market data (cần `yfinance` trong Conda environment đang dùng):
+Collect market data (requires `yfinance` in the active Conda environment):
 
 ```bash
 python -m news_system.pipeline --market FPT.VN HPG.VN VCB.VN --period 1mo
 ```
 
-Đồng bộ market data theo ticker đã nhận diện trong news:
+Synchronize market data for tickers identified in the news:
 
 ```bash
 python -m news_system.pipeline --news --full-text --article-limit 5 --db news_system.db
 python -m news_system.pipeline --sync-market --period 1mo --db news_system.db
 ```
 
-`published_at/event_time` giữ offset của nguồn (thường `+07:00` cho Việt Nam), còn
-`market_bars.bar_time` được chuẩn hóa về UTC. Khi join, cả hai được parse thành
-`datetime` có timezone; horizon `1/3/5 session` là phiên giao dịch, không phải ngày lịch.
+`published_at/event_time` retains the source offset (usually `+07:00` for
+Vietnam), while `market_bars.bar_time` is normalized to UTC. Both are parsed
+as timezone-aware `datetime` values when joined. Horizons `1/3/5 session` mean
+trading sessions, not calendar days.
 
-Historical market backfill theo khoảng ngày:
+Backfill historical market data for a date range:
 
 ```bash
 python -m news_system.pipeline --market HPG.VN \
   --start 2024-01-01 --end 2024-02-05
 ```
 
-Tạo dataset để tự label ticker/NER:
+Build a dataset for manual ticker/NER labeling:
 
 ```bash
 python -m news_system.build_ticker_dataset \
@@ -123,12 +128,14 @@ python -m news_system.build_ticker_dataset \
   --jsonl data/ticker_dataset.jsonl
 ```
 
-Mỗi dòng có `text_for_labeling`, `rulebased_tickers`, `manual_tickers`,
-`merged_tickers`, `entity_spans_json` và `label_status`. Giữ nguyên kết quả
-`rulebased_tickers`; sau khi label, gộp mã vào `merged_tickers` để tạo nhãn
-cuối cùng. `predicted_tickers` vẫn được xuất như alias tương thích.
+Each row contains `text_for_labeling`, `rulebased_tickers`,
+`manual_tickers`, `merged_tickers`, `entity_spans_json`, and
+`label_status`. Preserve the `rulebased_tickers` results; after labeling,
+merge the codes into `merged_tickers` to create the final labels.
+`predicted_tickers` is still exported as a compatibility alias.
 
-Historical news backfill dùng Google News RSS theo ticker/tháng. Mặc định là dry-run để kiểm tra số query:
+Historical news backfill uses Google News RSS queries by ticker and month. It
+runs in dry-run mode by default so you can inspect the query count:
 
 ```bash
 python -m news_system.historical_backfill \
@@ -137,7 +144,7 @@ python -m news_system.historical_backfill \
   --end 2021-01-01
 ```
 
-Backfill theo snapshot VN30:
+Backfill using the VN30 snapshot:
 
 ```bash
 python -m news_system.historical_backfill \
@@ -147,15 +154,19 @@ python -m news_system.historical_backfill \
   --db news_system.db
 ```
 
-Lệnh trên là dry-run; thêm `--run` sau khi kiểm tra số query và rate limit.
-Danh sách VN30 được lưu thành snapshot trong `ticker_extractor.py` vì HOSE có
-thể thay đổi rổ định kỳ.
+The command above is a dry run. Add `--run` only after checking the query
+count and rate limits. The VN30 list is stored as a snapshot in
+`ticker_extractor.py` because HOSE may periodically change the constituents.
 
-Chỉ khi đã kiểm tra số query mới thêm `--run` để crawl thật. Query được chia theo từng tháng, có delay giữa các request và dedup theo URL trong SQLite. Ticker chỉ được gắn khi title/summary thực sự match mã hoặc alias; ticker đang query không tự động gán. Lưu ý Google News RSS không đảm bảo là archive đầy đủ.
+Add `--run` to perform the crawl only after reviewing the query count. Queries
+are split by month, with delays between requests and URL-based deduplication in
+SQLite. A ticker is assigned only when the title or summary actually matches
+the code or an alias; the ticker being queried is not assigned automatically.
+Google News RSS is not guaranteed to be a complete archive.
 
-## Ticker extractor song song: Rule-based + NER
+## Parallel ticker extraction: Rule-based + NER
 
-Train CRF NER baseline từ file đã label (chạy trong `tf_linux`):
+Train the CRF NER baseline from a labeled file (run in `tf_linux`):
 
 ```bash
 python -m news_system.ner_ticker \
@@ -163,14 +174,15 @@ python -m news_system.ner_ticker \
   --output models/ticker_ner_crf.joblib
 ```
 
-Hai nhánh chạy độc lập rồi hợp nhất:
+The two branches run independently and are then combined:
 
 ```text
 article -> rule-based -------------------+
         -> CRF NER -> entity linker -----+-> union VN30 -> keep/drop
 ```
 
-Xuất lại SQLite hiện có thành JSONL, chỉ giữ bài có ít nhất một ticker sau khi gộp:
+Export the existing SQLite database to JSONL, keeping only articles with at
+least one ticker after merging:
 
 ```bash
 python -m news_system.hybrid_ticker_extractor \
@@ -179,7 +191,8 @@ python -m news_system.hybrid_ticker_extractor \
   --output data/news_with_vn30_tickers.jsonl
 ```
 
-Thu RSS liên tục, ưu tiên toàn văn, chạy hai nhánh và **chỉ lưu bài có ticker**:
+Poll RSS continuously, prioritize full text, run both extraction branches, and
+**store only articles with a ticker**:
 
 ```bash
 python -m news_system.pipeline \
@@ -188,14 +201,15 @@ python -m news_system.pipeline \
   --only-with-ticker --db news_system.db
 ```
 
-SQLite lưu riêng `rulebased_tickers_json`, `ner_tickers_json` và kết quả hợp nhất
-trong `tickers_json`. CRF là baseline NER không dùng LLM; khi đủ nhãn thật có thể
-thay bằng PhoBERT mà không đổi quy tắc merge/lọc.
+SQLite stores `rulebased_tickers_json`, `ner_tickers_json`, and the merged
+result in `tickers_json`. CRF is an NER baseline that does not use an LLM. When
+enough ground-truth labels are available, it can be replaced with PhoBERT
+without changing the merge and filtering rules.
 
-## Đo tác động News → Market
+## Measuring news-to-market impact
 
-Backfill giá cho các mã VN30 xuất hiện trong news và VN-Index, sau đó tính return
-T+1/T+3/T+5 phiên:
+Backfill prices for VN30 tickers found in the news and for the VN-Index, then
+calculate T+1/T+3/T+5 session returns:
 
 ```bash
 python -m news_system.news_market_impact \
@@ -203,16 +217,18 @@ python -m news_system.news_market_impact \
   --output data/news_market_impacts.csv
 ```
 
-Hệ thống dùng giá VCI/vnstock và giá đóng cửa cuối cùng đã biết tại thời điểm đăng tin làm anchor.
-Tin trước 15:00 không được phép dùng giá đóng cửa cùng ngày. `abnormal_return`
-bằng return cổ phiếu trừ return VN-Index trên cùng cửa sổ; nhãn mặc định là
-`positive` nếu >= 2%, `negative` nếu <= -2%, còn lại là `neutral`. Kết quả cũng
-được lưu vào bảng SQLite `news_market_impacts`.
+The system uses VCI/vnstock prices and the last closing price known when the
+article was published as the anchor. Articles published before 15:00 cannot
+use that day's closing price. `abnormal_return` is the stock return minus the
+VN-Index return over the same window. By default, labels are `positive` for
+returns >= 2%, `negative` for returns <= -2%, and `neutral` otherwise.
+Results are also stored in the SQLite `news_market_impacts` table.
 
-## Phạm vi hiện tại
+## Current scope
 
-Pipeline Data Engineering đã có Kafka, Spark Structured Streaming, Bronze,
-Silver News/Market và Gold point-in-time join. Full article extraction là
-best-effort theo từng nguồn; phân tích ảnh/video và sentiment/PhoBERT vẫn là
-hướng nghiên cứu tương lai được mô tả trong
-[MEDIA_ANALYSIS_ROADMAP.md](MEDIA_ANALYSIS_ROADMAP.md). Facebook chưa tích hợp.
+The data engineering pipeline includes Kafka, Spark Structured Streaming,
+Bronze, Silver News/Market, and a Gold point-in-time join. Full-article
+extraction is best-effort and source-dependent. Image/video analysis and
+sentiment/PhoBERT remain future research directions documented in
+[MEDIA_ANALYSIS_ROADMAP.md](MEDIA_ANALYSIS_ROADMAP.md). Facebook is not
+integrated.

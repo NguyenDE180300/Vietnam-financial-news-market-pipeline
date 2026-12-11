@@ -1,42 +1,42 @@
 # Vietnamese Financial News–Market Pipeline
 
-Data Engineering MVP thu thập tin tài chính Việt Nam, nhận diện ticker VN30,
-đồng bộ dữ liệu giá và xây dựng event-window dataset để nghiên cứu phản ứng thị
-trường.
+This data engineering MVP collects Vietnamese financial news, identifies VN30
+tickers, synchronizes price data, and builds event-window datasets to study
+market reactions.
 
-Pipeline sử dụng Kafka, Apache Spark và kiến trúc Bronze/Silver/Gold trên Azure
-Data Lake Gen2. Kafka và Spark có thể chạy trên máy local; Azure Student chỉ cần
-làm lớp lưu trữ.
+The pipeline uses Kafka, Apache Spark, and a Bronze/Silver/Gold architecture on
+Azure Data Lake Gen2. Kafka and Spark can run locally; Azure Student is only
+needed for storage.
 
-## Thành phần chính
+## Main components
 
-- RSS collector và full-article extraction có giới hạn.
-- Kafka producer idempotent và Spark Structured Streaming.
-- News Silver: clean, dedup, data quality, rule-based + CRF NER ticker.
-- Market Silver: VN30 daily OHLCV, adjusted return và quality gate.
-- Gold: point-in-time join theo múi giờ Việt Nam và phiên giao dịch.
-- Streamlit dashboard cho news và event-window impact.
+- RSS collection and bounded full-article extraction.
+- An idempotent Kafka producer and Spark Structured Streaming.
+- News Silver: cleaning, deduplication, data quality checks, and rule-based + CRF ticker NER.
+- Market Silver: daily VN30 OHLCV, adjusted returns, and quality gates.
+- Gold: point-in-time joins using the Vietnam time zone and trading sessions.
+- A Streamlit dashboard for news and event-window impact.
 
-Đọc [WORKFLOW.md](WORKFLOW.md) để xem kiến trúc, schema, thứ tự chạy và quy tắc
-không look-ahead. Hướng dẫn Azure chi tiết nằm tại
+See [WORKFLOW.md](WORKFLOW.md) for the architecture, schemas, execution order,
+and no-look-ahead rules. Detailed Azure instructions are in
 [news_system/HYBRID_AZURE_SETUP.md](news_system/HYBRID_AZURE_SETUP.md).
 
-## Cài đặt nhanh
+## Quick start
 
-Yêu cầu Python 3.10+, Java 17, Docker và Spark 3.5.7.
+Requirements: Python 3.10+, Java 17, Docker, and Spark 3.5.7.
 
 ```bash
 python -m pip install -r requirements.txt
 python -m unittest discover -s news_system/tests -p 'test_*.py' -v
 ```
 
-Khởi động Kafka:
+Start Kafka:
 
 ```bash
 docker compose -f news_system/deploy/kafka/compose.yaml up -d
 ```
 
-Chạy producer news liên tục:
+Run the news producer continuously:
 
 ```bash
 python -m news_system.kafka_producer \
@@ -46,26 +46,28 @@ python -m news_system.kafka_producer \
   --watch --interval-minutes 15
 ```
 
-Chạy daily pipeline sau khi đã có News Bronze local:
+Run the daily pipeline after local News Bronze data is available:
 
 ```bash
 python -m news_system.run_daily_pipeline
 ```
 
-Mở dashboard:
+Start the dashboard:
 
 ```bash
 streamlit run news_system/streamlit_app.py
 ```
 
-## Dữ liệu và bảo mật
+## Data and security
 
-Repository không chứa article dataset, SQLite state, Data Lake output,
-checkpoint, Azure credential hay trained-model binary. Các artefact này được
-tạo local hoặc lưu trên ADLS. Không commit storage key, SAS token hay API key.
+The repository does not contain article datasets, SQLite state, Data Lake
+outputs, checkpoints, Azure credentials, or trained-model binaries. These
+artifacts are created locally or stored in ADLS. Do not commit storage keys,
+SAS tokens, or API keys.
 
-## Giới hạn nghiên cứu
+## Research limitations
 
-Abnormal return thể hiện tương quan trong event window, không tự chứng minh bài
-báo gây ra biến động giá. RSS không phải kho lưu trữ lịch sử đầy đủ; kết quả NER
-cần được đánh giá lại trên tập nhãn do con người kiểm chứng.
+Abnormal returns show correlations within an event window; they do not by
+themselves prove that an article caused a price movement. RSS is not a complete
+historical archive, and NER results should be re-evaluated on a human-verified
+labeled dataset.

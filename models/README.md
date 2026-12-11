@@ -1,6 +1,7 @@
 # Trained models
 
-Thư mục này chứa model được train local. Binary `*.joblib` và `*.pkl` không
-được commit vì phụ thuộc dữ liệu nhãn và phiên bản thư viện.
+This directory contains models trained locally. Binary `*.joblib` and
+`*.pkl` files are not committed because they depend on the labeled data and
+library versions.
 
-Xem `news_system/HYBRID_TICKER_NER.md` để train lại CRF baseline.
+See `news_system/HYBRID_TICKER_NER.md` to retrain the CRF baseline.
